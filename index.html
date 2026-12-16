@@ -873,9 +873,9 @@
               </div>
               <div id="positionChips" class="chip-wrap">
                 <button type="button" class="choice-chip active" data-pos="Duduk Tegak">Duduk Tegak</button>
-                <button type="button" class="choice-chip" data-pos="Bersandar Santai">Bersandar</button>
+                <button type="button" class="choice-chip" data-pos="Bersandar">Bersandar</button>
                 <button type="button" class="choice-chip" data-pos="Tengkurap">Tengkurap</button>
-                <button type="button" class="choice-chip" data-pos="Rebahan Miring">Rebahan</button>
+                <button type="button" class="choice-chip" data-pos="Rebahan">Rebahan</button>
               </div>
             </div>
 
@@ -1046,15 +1046,12 @@
 
     const COLOR_PALETTE = ["#ea580c", "#0284c7", "#15803d", "#9333ea", "#db2777", "#ca8a04", "#0d9488", "#4f46e5"];
     const DEFAULT_SUBJECTS = [
-      { name: "Baca Jurnal / E-Library", color: "#ea580c" },
-      { name: "Forensik Digital", color: "#0284c7" },
+      { name: "Baca Jurnal / E-Library", color: "#ea580c" }
       { name: "Tugas Kuliah", color: "#15803d" },
       { name: "Riset / Skripsi", color: "#9333ea" }
     ];
 
-    const STORAGE_SUBJECTS = "focustrack_subjects_v1";
-    const STORAGE_TODOS = "focustrack_todos_v1";
-    const STORAGE_DAILY = "focustrack_daily_v1";
+const STORAGE_SUBJECTS = "focustrack_subjects_v2";
 
     let faceLandmarker = null;
     let audioCtx = null;
