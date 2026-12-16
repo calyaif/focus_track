@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FocusTrack - Pelacak Fokus & Pomodoro Berbasis Computer Vision</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --orange: #f97316;
+      --red: #ef4444;
+      --cyan: #06b6d4;
+      --blue: #3b82f6;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; padding: 16px; }
+    body.lock-scroll { overflow: hidden; }
+
+    .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    header h1 { font-size: 1.35rem; font-weight: 700; }
+    header p { font-size: 0.85rem; color: var(--muted); }
+
+    .grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .card h2 { font-size: 1rem; margin-bottom: 12px; color: #e2e8f0; }
+
+    /* Area Kamera & Fullscreen */
+    #stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #020617;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 4px solid var(--border);
+      transition: border-color 0.2s ease;
+    }
+    #stage:fullscreen,
+    #stage:-webkit-full-screen,
+    #stage.pseudo-fullscreen {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      aspect-ratio: auto;
+      border-radius: 0;
+      z-index: 9999;
+    }
+    video, canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    video {
+      filter: brightness(1.55) contrast(1.08);
+    }
+
+    /* HUD Kiri Atas */
+    .hud-top-left {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.78rem;
+      line-height: 1.48;
+      z-index: 10;
+      min-width: 225px;
+    }
+    .status-badge {
+      display: inline-block;
+      font-weight: 700;
+      font-size: 0.88rem;
+      padding: 2px 8px;
+      border-radius: 6px;
+      margin-bottom: 4px;
+      background: rgba(34, 197, 94, 0.2);
+      color: var(--green);
+    }
+
+    /* Pomodoro Kanan Atas */
+    .hud-top-right {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      z-index: 10;
+    }
+    .pomo-pill {
+      background: rgba(15, 23, 42, 0.85);
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 10px;
+      padding: 8px 14px;
+      text-align: right;
+    }
+    .pomo-phase { font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--cyan); font-weight: 700; }
+    .pomo-clock { font-size: 1.5rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .stage-actions {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      display: flex;
+      gap: 8px;
+      z-index: 12;
+    }
+
+    /* Banner Peringatan Bawah */
+    .alert-banner {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      right: 190px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      display: none;
+      z-index: 11;
+    }
+    @media (max-width: 640px) {
+      #stage { aspect-ratio: 3 / 4; }
+      .hud-top-left { font-size: 0.72rem; min-width: 175px; padding: 8px 10px; }
+      .pomo-clock { font-size: 1.2rem; }
+      .alert-banner { right: 14px; bottom: 56px; font-size: 0.8rem; }
+    }
+
+    /* Efek Visual Termenung (Kedipan Lembut Tanpa Suara) */
+    .zoning-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+      z-index: 9;
+      align-items: center;
+      justify-content: center;
+      border: 12px solid var(--cyan);
+      animation: zoningBlink 1.15s ease-in-out infinite;
+    }
+    .zoning-card {
+      background: rgba(8, 47, 73, 0.9);
+      border: 2px solid var(--cyan);
+      color: #ecfeff;
+      padding: 16px 24px;
+      border-radius: 14px;
+      text-align: center;
+      max-width: 85%;
+      box-shadow: 0 0 32px rgba(6, 182, 212, 0.6);
+      animation: cardPulse 1.15s ease-in-out infinite;
+    }
+    .zoning-card h3 { font-size: 1.08rem; margin-bottom: 4px; color: #67e8f9; }
+    .zoning-card p { font-size: 0.84rem; }
+
+    @keyframes zoningBlink {
+      0%, 100% { box-shadow: inset 0 0 25px rgba(6, 182, 212, 0.25); border-color: rgba(6, 182, 212, 0.35); }
+      50% { box-shadow: inset 0 0 95px rgba(6, 182, 212, 0.9); border-color: rgba(103, 232, 249, 1); }
+    }
+    @keyframes cardPulse {
+      0%, 100% { transform: scale(0.97); opacity: 0.82; }
+      50% { transform: scale(1.03); opacity: 1; }
+    }
+
+    /* Overlay Istirahat Pomodoro */
+    .break-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(6, 78, 59, 0.76);
+      backdrop-filter: blur(4px);
+      display: none;
+      z-index: 9;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+    }
+
+    /* Tombol & Form */
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      color: #fff;
+      background: var(--blue);
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    button:hover { opacity: 0.9; }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-green { background: #16a34a; }
+    .btn-red { background: #dc2626; }
+    .btn-slate { background: #475569; }
+    .btn-cyan { background: #0891b2; }
+    .btn-sm { padding: 6px 10px; font-size: 0.78rem; }
+
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    .field label { font-size: 0.78rem; color: var(--muted); }
+    .field input, .field select {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+    }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+    .stat-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .stat-box .lbl { font-size: 0.72rem; color: var(--muted); }
+    .stat-box .val { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+
+    .note { font-size: 0.78rem; color: var(--muted); line-height: 1.48; margin-top: 8px; }
+    #summaryCard { display: none; border-color: var(--green); }
+    .status-wrap { display: flex; align-items: center; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>FocusTrack | Pelacak Fokus & Pomodoro</h1>
+        <p>Deteksi Ketiduran (7 dtk), Distraksi Eskalasi, Termenung Visual (Tanpa Suara), dan Multi-Posisi</p>
+      </div>
+      <div class="status-wrap">
+        <div id="modelStatus" style="font-size:0.82rem; color:#38bdf8;">v2.1: Menyiapkan skrip...</div>
+        <button id="btnRetryModel" class="btn-slate btn-sm" type="button" style="display:none;">Muat Ulang</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- KOLOM KIRI: KAMERA & KONTROL -->
+      <div class="card">
+        <div id="stage">
+          <video id="webcam" autoplay playsinline muted></video>
+          <canvas id="overlay"></canvas>
+
+          <div class="hud-top-left">
+            <div id="statusBadge" class="status-badge">SIAP</div>
+            <div>EAR: <b id="hudEar">0.00</b> (Batas: <span id="hudEarLim">0.18</span>) | Kedip: <b id="hudBlink">0</b></div>
+            <div>Pejam: <b id="hudClosed">0.0 / 7.0 dtk</b></div>
+            <div>Yaw: <b id="hudYaw">0.0°</b> | Pitch: <b id="hudPitch">0.0°</b></div>
+            <div>Distraksi (10 mnt): <b id="hudWinDist">0 / 5</b></div>
+            <div>Diam/Termenung: <b id="hudStill">0 dtk</b></div>
+            <div>Fokus: <b id="hudFocusPct">100%</b> | Durasi: <b id="hudDuration">0 dtk</b></div>
+          </div>
+
+          <div class="hud-top-right">
+            <div class="pomo-pill">
+              <div id="pomoPhase" class="pomo-phase">POMODORO: FOKUS</div>
+              <div id="pomoClock" class="pomo-clock">25:00</div>
+              <div style="font-size:0.72rem; color:#94a3b8;">Siklus selesai: <span id="pomoCycle">0</span></div>
+            </div>
+          </div>
+
+          <div id="zoningOverlay" class="zoning-overlay">
+            <div class="zoning-card">
+              <h3>Terdeteksi Termenung (Tanpa Suara)</h3>
+              <p>Tatapan terpaku terlalu lama. Gerakkan kepala atau tubuh untuk menutup peringatan ini.</p>
+            </div>
+          </div>
+
+          <div id="breakOverlay" class="break-overlay">
+            <div>
+              <h2 style="font-size:1.45rem; margin-bottom:6px; color:#6ee7b7;">WAKTU ISTIRAHAT POMODORO</h2>
+              <p style="font-size:0.95rem;">Pelacakan fokus dan alarm dijeda sementara. Istirahatkan mata dari layar.</p>
+            </div>
+          </div>
+
+          <div id="alertBanner" class="alert-banner"></div>
+
+          <div class="stage-actions">
+            <button id="btnMute" class="btn-slate btn-sm" type="button">Suara: ON</button>
+            <button id="btnFullscreen" class="btn-cyan btn-sm" type="button">Fullscreen (F)</button>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="btnStart" class="btn-green" type="button" disabled>Mulai Sesi</button>
+          <button id="btnCalibrate" class="btn-cyan" type="button" disabled>Kalibrasi Posisi Sekarang</button>
+          <button id="btnSkipPhase" class="btn-slate" type="button" disabled>Lewati Fase Pomodoro</button>
+          <button id="btnStop" class="btn-red" type="button" disabled>Akhiri Sesi</button>
+          <button id="btnDownloadCsv" class="btn-slate" type="button" disabled>Unduh Log CSV</button>
+        </div>
+
+        <p class="note">
+          <b>Cara Pakai Multi-Posisi (Duduk, Bersandar, atau Tengkurap):</b> Tekan <b>Mulai Sesi</b>, atur posisi nyaman sambil menatap layar dengan mata terbuka normal, lalu klik <b>Kalibrasi Posisi Sekarang</b> agar sudut kepala dan nilai mata pada posisi tersebut menjadi patokan fokus baru.
+        </p>
+      </div>
+
+      <!-- KOLOM KANAN: PENGATURAN & STATISTIK -->
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div class="card">
+          <h2>Pengaturan Pomodoro & Deteksi</h2>
+
+          <div class="field">
+            <label for="positionSelect">Posisi Pengujian (Tercatat di CSV)</label>
+            <select id="positionSelect">
+              <option value="Duduk Tegak">Duduk Tegak (Meja)</option>
+              <option value="Bersandar Santai">Bersandar Santai</option>
+              <option value="Tengkurap">Tengkurap</option>
+              <option value="Rebahan Miring">Rebahan / Lainnya</option>
+            </select>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="inputFocusMin">Pomodoro Fokus (menit)</label>
+              <input id="inputFocusMin" type="number" min="1" max="120" value="25" />
+            </div>
+            <div class="field">
+              <label for="inputBreakMin">Pomodoro Istirahat (menit)</label>
+              <input id="inputBreakMin" type="number" min="1" max="60" value="5" />
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="inputDistTrigger">Suara Distraksi setelah (x)</label>
+              <input id="inputDistTrigger" type="number" min="1" max="20" value="5" />
+            </div>
+            <div class="field">
+              <label for="inputDistWindow">Jendela Evaluasi (menit)</label>
+              <input id="inputDistWindow" type="number" min="1" max="30" value="10" />
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="inputZoningSec">Batas Termenung (detik)</label>
+              <input id="inputZoningSec" type="number" min="5" max="600" value="180" />
+            </div>
+            <div class="field">
+              <label for="inputDrowsySec">Batas Ketiduran (detik)</label>
+              <input id="inputDrowsySec" type="number" min="1" max="30" step="0.5" value="7.0" />
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="inputEarThreshold">Ambang EAR Manual</label>
+              <input id="inputEarThreshold" type="number" min="0.10" max="0.30" step="0.01" value="0.18" />
+            </div>
+            <div class="field">
+              <label for="inputAngleLimit">Batas Sudut Kepala (°)</label>
+              <input id="inputAngleLimit" type="number" min="15" max="45" value="25" />
+            </div>
+          </div>
+
+          <p class="note">
+            Tips demo cepat: ubah sementara <b>Batas Termenung</b> ke <code>10</code> detik dan <b>Pomodoro Fokus</b> ke <code>1</code> menit agar mudah direkam dalam video demonstrasi.
+          </p>
+        </div>
+
+        <div class="card">
+          <h2>Statistik Sesi Berjalan</h2>
+          <div class="stats-grid">
+            <div class="stat-box"><div class="lbl">Fokus</div><div class="val" id="statFocus" style="color:var(--green)">100%</div></div>
+            <div class="stat-box"><div class="lbl">Terdistraksi</div><div class="val" id="statDistract" style="color:var(--orange)">0%</div></div>
+            <div class="stat-box"><div class="lbl">Termenung</div><div class="val" id="statZoning" style="color:var(--cyan)">0%</div></div>
+            <div class="stat-box"><div class="lbl">Ketiduran</div><div class="val" id="statDrowsy" style="color:var(--red)">0%</div></div>
+          </div>
+          <p class="note" id="escalationInfo">Mode Distraksi: Senyap (0/5 kejadian). Suara baru aktif di kejadian ke-5.</p>
+        </div>
+
+        <div class="card" id="summaryCard">
+          <h2>Ringkasan Sesi Terakhir</h2>
+          <div id="summaryContent" style="font-size:0.84rem; line-height:1.6;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Penangkap error global agar jika ada kendala langsung tampil di layar -->
+  <script>
+    window.addEventListener("error", function (e) {
+      var el = document.getElementById("modelStatus");
+      if (el) {
+        el.textContent = "Error JS: " + (e.message || "Kesalahan tidak diketahui");
+        el.style.color = "#f87171";
+      }
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+      var el = document.getElementById("modelStatus");
+      if (el) {
+        el.textContent = "Error Async: " + (e.reason && e.reason.message ? e.reason.message : e.reason);
+        el.style.color = "#f87171";
+      }
+    });
+  </script>
+
+  <script type="module">
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("overlay");
+    const ctx = canvas.getContext("2d");
+    const stage = document.getElementById("stage");
+    const modelStatus = document.getElementById("modelStatus");
+    const btnRetryModel = document.getElementById("btnRetryModel");
+
+    const btnStart = document.getElementById("btnStart");
+    const btnCalibrate = document.getElementById("btnCalibrate");
+    const btnSkipPhase = document.getElementById("btnSkipPhase");
+    const btnStop = document.getElementById("btnStop");
+    const btnMute = document.getElementById("btnMute");
+    const btnFullscreen = document.getElementById("btnFullscreen");
+    const btnDownloadCsv = document.getElementById("btnDownloadCsv");
+
+    const statusBadge = document.getElementById("statusBadge");
+    const alertBanner = document.getElementById("alertBanner");
+    const zoningOverlay = document.getElementById("zoningOverlay");
+    const breakOverlay = document.getElementById("breakOverlay");
+    const escalationInfo = document.getElementById("escalationInfo");
+    const summaryCard = document.getElementById("summaryCard");
+    const summaryContent = document.getElementById("summaryContent");
+
+    const RIGHT_EYE_IDX = [33, 160, 158, 133, 153, 144];
+    const LEFT_EYE_IDX = [362, 385, 387, 263, 373, 380];
+
+    let faceLandmarker = null;
+    let audioCtx = null;
+    let stream = null;
+    let animId = null;
+
+    let running = false;
+    let muted = false;
+    let isPseudoFs = false;
+    let lastTimestampMs = 0;
+    let prevFrameTime = 0;
+    let sessionLogs = [];
+
+    let baseYaw = 0;
+    let basePitch = 0;
+    let latestRawYaw = 0;
+    let latestRawPitch = 0;
+    let latestEar = 0.27;
+
+    let pomoPhase = "FOCUS";
+    let pomoRemainingSec = 25 * 60;
+    let pomoCycles = 0;
+
+    let sessionStartDate = null;
+    let focusTime = 0;
+    let distractTime = 0;
+    let zoningTime = 0;
+    let drowsyTime = 0;
+    let blinkCount = 0;
+    let isEyeClosed = false;
+    let eyeClosedStart = null;
+    let inDrowsyState = false;
+    let drowsyEvents = 0;
+    let distractStart = null;
+    let inDistractState = false;
+    let totalDistractEvents = 0;
+    let distractionTimestamps = [];
+
+    let stillAnchor = null;
+    let stillStart = null;
+    let inZoningState = false;
+    let zoningEvents = 0;
+
+    let lastDrowsyAlarm = 0;
+    let lastDistractAlarm = 0;
+
+    // ==========================================
+    // 1. AUDIO SINTESIS & GETARAN HP
+    // ==========================================
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        const AudioClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioClass) audioCtx = new AudioClass();
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function playTone(freq, startOffset, duration, volume = 0.35, type = "sine") {
+      if (!audioCtx || muted) return;
+      const now = audioCtx.currentTime + startOffset;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    function triggerDrowsyAlert() {
+      playTone(1174.7, 0.00, 0.16, 0.50, "triangle");
+      playTone(1568.0, 0.18, 0.16, 0.55, "triangle");
+      playTone(2093.0, 0.36, 0.32, 0.60, "triangle");
+      if (navigator.vibrate) {
+        navigator.vibrate([400, 150, 400, 150, 600]);
+      }
+    }
+
+    function triggerDistractAlert(level = 1) {
+      const vol = level >= 2 ? 0.5 : 0.38;
+      playTone(784.0, 0.00, 0.16, vol, "sine");
+      playTone(1046.5, 0.16, 0.28, vol + 0.05, "sine");
+      if (level >= 2) {
+        playTone(1318.5, 0.34, 0.25, vol + 0.05, "sine");
+      }
+    }
+
+    function triggerPomodoroBell() {
+      playTone(523.25, 0.00, 0.25, 0.35, "sine");
+      playTone(659.25, 0.20, 0.35, 0.35, "sine");
+      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    }
+
+    // ==========================================
+    // 2. MUAT MODEL AI DENGAN CADANGAN CDN
+    // ==========================================
+    function withTimeout(promise, ms, label) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`Timeout saat ${label} (${ms / 1000} dtk)`)), ms)
+        )
+      ]);
+    }
+
+    async function initModel() {
+      btnRetryModel.style.display = "none";
+      modelStatus.style.color = "#38bdf8";
+
+      const cdnList = [
+        {
+          name: "jsDelivr",
+          bundle: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs",
+          wasm: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+        },
+        {
+          name: "unpkg",
+          bundle: "https://unpkg.com/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs",
+          wasm: "https://unpkg.com/@mediapipe/tasks-vision@0.10.14/wasm"
+        },
+        {
+          name: "jsDelivr-alt",
+          bundle: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs",
+          wasm: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm"
+        }
+      ];
+
+      let visionModule = null;
+      let activeCdn = null;
+      let lastError = null;
+
+      for (const cdn of cdnList) {
+        try {
+          modelStatus.textContent = `[1/3] Memuat library MediaPipe (${cdn.name})...`;
+          visionModule = await withTimeout(import(cdn.bundle), 15000, `mengunduh dari ${cdn.name}`);
+          activeCdn = cdn;
+          break;
+        } catch (err) {
+          lastError = err;
+          console.warn(`Gagal dari ${cdn.name}:`, err);
+        }
+      }
+
+      if (!visionModule || !activeCdn) {
+        modelStatus.textContent = "Gagal memuat library AI (cek koneksi): " + (lastError ? lastError.message : "Unknown");
+        modelStatus.style.color = "#f87171";
+        btnRetryModel.style.display = "inline-block";
+        return;
+      }
+
+      try {
+        const { FaceLandmarker, FilesetResolver } = visionModule;
+
+        modelStatus.textContent = "[2/3] Menyiapkan mesin WASM...";
+        const vision = await withTimeout(
+          FilesetResolver.forVisionTasks(activeCdn.wasm),
+          20000,
+          "memuat WASM"
+        );
+
+        let modelUrl = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+        try {
+          const localCheck = await fetch("./face_landmarker.task", { method: "HEAD" });
+          if (localCheck.ok) {
+            modelUrl = "./face_landmarker.task";
+          }
+        } catch (e) {}
+
+        modelStatus.textContent = modelUrl.startsWith("./")
+          ? "[3/3] Memuat model wajah lokal..."
+          : "[3/3] Mengunduh model wajah (3,7 MB)...";
+
+        faceLandmarker = await withTimeout(
+          FaceLandmarker.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            minFaceDetectionConfidence: 0.5,
+            minFacePresenceConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          }),
+          30000,
+          "memuat model wajah"
+        );
+
+        modelStatus.textContent = "Model AI siap digunakan";
+        modelStatus.style.color = "#4ade80";
+        btnStart.disabled = false;
+      } catch (err) {
+        console.error(err);
+        modelStatus.textContent = "Gagal memuat model AI: " + err.message;
+        modelStatus.style.color = "#f87171";
+        btnRetryModel.style.display = "inline-block";
+      }
+    }
+
+    btnRetryModel.addEventListener("click", initModel);
+
+    // ==========================================
+    // 3. PERHITUNGAN EAR & HEAD POSE
+    // ==========================================
+    function dist2D(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    }
+
+    function calculateEAR(landmarks, indices, w, h) {
+      const pts = indices.map(i => ({ x: landmarks[i].x * w, y: landmarks[i].y * h }));
+      const v1 = dist2D(pts[1], pts[5]);
+      const v2 = dist2D(pts[2], pts[4]);
+      const horiz = dist2D(pts[0], pts[3]);
+      const ear = horiz === 0 ? 0 : (v1 + v2) / (2.0 * horiz);
+      return { ear, pts };
+    }
+
+    function calculateHeadPose(landmarks, w, h) {
+      const p33 = landmarks[33];
+      const p263 = landmarks[263];
+      const p10 = landmarks[10];
+      const p152 = landmarks[152];
+
+      const ex = (p263.x - p33.x) * w;
+      const ey = (p263.y - p33.y) * h;
+      const ez = (p263.z - p33.z) * w;
+      const yaw = Math.atan2(ez, Math.hypot(ex, ey)) * (180 / Math.PI);
+
+      const fx = (p152.x - p10.x) * w;
+      const fy = (p152.y - p10.y) * h;
+      const fz = (p152.z - p10.z) * w;
+      const pitch = Math.atan2(fz, Math.hypot(fx, fy)) * (180 / Math.PI);
+
+      return { yaw, pitch };
+    }
+
+    function formatClock(sec) {
+      const s = Math.max(0, Math.ceil(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    // ==========================================
+    // 4. LOOP DETEKSI REAL-TIME
+    // ==========================================
+    function loop() {
+      if (!running) return;
+      animId = requestAnimationFrame(loop);
+
+      if (video.readyState < 2) return;
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+
+      const now = performance.now();
+      const dt = Math.min(0.5, (now - prevFrameTime) / 1000);
+      prevFrameTime = now;
+
+      const focusMin = Math.max(1, Number(document.getElementById("inputFocusMin").value) || 25);
+      const breakMin = Math.max(1, Number(document.getElementById("inputBreakMin").value) || 5);
+      pomoRemainingSec -= dt;
+      if (pomoRemainingSec <= 0) {
+        triggerPomodoroBell();
+        if (pomoPhase === "FOCUS") {
+          pomoPhase = "BREAK";
+          pomoCycles += 1;
+          pomoRemainingSec = breakMin * 60;
+        } else {
+          pomoPhase = "FOCUS";
+          pomoRemainingSec = focusMin * 60;
+          stillAnchor = null;
+          stillStart = null;
+          inZoningState = false;
+        }
+      }
+      document.getElementById("pomoPhase").textContent = pomoPhase === "FOCUS" ? "POMODORO: FOKUS" : "POMODORO: ISTIRAHAT";
+      document.getElementById("pomoClock").textContent = formatClock(pomoRemainingSec);
+      document.getElementById("pomoCycle").textContent = pomoCycles;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (pomoPhase === "BREAK") {
+        breakOverlay.style.display = "flex";
+        zoningOverlay.style.display = "none";
+        alertBanner.style.display = "none";
+        stage.style.borderColor = "var(--green)";
+        statusBadge.textContent = "ISTIRAHAT";
+        statusBadge.style.color = "#6ee7b7";
+        statusBadge.style.background = "rgba(16, 185, 129, 0.2)";
+        return;
+      } else {
+        breakOverlay.style.display = "none";
+      }
+
+      const earThreshold = Number(document.getElementById("inputEarThreshold").value) || 0.18;
+      const angleLimit = Number(document.getElementById("inputAngleLimit").value) || 25;
+      const drowsyLimit = Number(document.getElementById("inputDrowsySec").value) || 7.0;
+      const zoningLimit = Number(document.getElementById("inputZoningSec").value) || 180;
+      const distTrigger = Math.max(1, Number(document.getElementById("inputDistTrigger").value) || 5);
+      const distWindowMs = (Number(document.getElementById("inputDistWindow").value) || 10) * 60 * 1000;
+
+      distractionTimestamps = distractionTimestamps.filter(ts => (now - ts) <= distWindowMs);
+      const recentDistCount = distractionTimestamps.length;
+
+      let dynamicDistTolerance = 3.0;
+      let dynamicDistCooldownMs = 4000;
+      if (recentDistCount >= distTrigger + 3) {
+        dynamicDistTolerance = 2.0;
+        dynamicDistCooldownMs = 2200;
+      } else if (recentDistCount >= distTrigger) {
+        dynamicDistTolerance = 2.5;
+        dynamicDistCooldownMs = 3000;
+      }
+
+      let tsMs = Math.floor(now);
+      if (tsMs <= lastTimestampMs) tsMs = lastTimestampMs + 1;
+      lastTimestampMs = tsMs;
+
+      const results = faceLandmarker.detectForVideo(video, tsMs);
+
+      let status = "FOKUS";
+      let warningText = "";
+      let relYaw = 0;
+      let relPitch = 0;
+      let earAvg = 0;
+      let closedSecNow = 0;
+
+      if (results.faceLandmarks && results.faceLandmarks.length > 0) {
+        const lm = results.faceLandmarks[0];
+        const w = canvas.width;
+        const h = canvas.height;
+
+        const rEye = calculateEAR(lm, RIGHT_EYE_IDX, w, h);
+        const lEye = calculateEAR(lm, LEFT_EYE_IDX, w, h);
+        earAvg = (rEye.ear + lEye.ear) / 2;
+        latestEar = earAvg;
+
+        ctx.strokeStyle = "#facc15";
+        ctx.lineWidth = 2;
+        [rEye.pts, lEye.pts].forEach(pts => {
+          ctx.beginPath();
+          pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+          ctx.closePath();
+          ctx.stroke();
+        });
+
+        const pose = calculateHeadPose(lm, w, h);
+        latestRawYaw = pose.yaw;
+        latestRawPitch = pose.pitch;
+        relYaw = pose.yaw - baseYaw;
+        relPitch = pose.pitch - basePitch;
+
+        // A. Deteksi Ketiduran / Mata Terpejam >= 7 detik (Suara + Getar HP)
+        if (earAvg < earThreshold) {
+          if (!isEyeClosed) {
+            isEyeClosed = true;
+            eyeClosedStart = now;
+          }
+          closedSecNow = (now - eyeClosedStart) / 1000;
+          if (closedSecNow >= drowsyLimit) {
+            status = "KETIDURAN";
+            warningText = `PERINGATAN KETIDURAN: Mata terpejam >= ${drowsyLimit.toFixed(1)} detik!`;
+            if (!inDrowsyState) {
+              drowsyEvents += 1;
+              inDrowsyState = true;
+            }
+            if (now - lastDrowsyAlarm >= 2200) {
+              triggerDrowsyAlert();
+              lastDrowsyAlarm = now;
+            }
+          }
+        } else {
+          if (isEyeClosed) {
+            const closedSec = (now - eyeClosedStart) / 1000;
+            if (closedSec > 0.05 && closedSec < 1.0) blinkCount += 1;
+          }
+          isEyeClosed = false;
+          eyeClosedStart = null;
+          inDrowsyState = false;
+          lastDrowsyAlarm = 0;
+        }
+
+        // B. Deteksi Distraksi (Menoleh / Tidak Melihat Layar)
+        const lookingAway = Math.abs(relYaw) > angleLimit || Math.abs(relPitch) > angleLimit;
+        if (status !== "KETIDURAN") {
+          if (lookingAway) {
+            stillStart = null;
+            stillAnchor = null;
+            inZoningState = false;
+
+            if (distractStart === null) distractStart = now;
+            const awaySec = (now - distractStart) / 1000;
+            if (awaySec >= dynamicDistTolerance) {
+              status = "TERDISTRAKSI";
+              handleDistractionEvent(now, distTrigger, distWindowMs, dynamicDistCooldownMs);
+              warningText = getDistractionBannerText(distractionTimestamps.length, distTrigger);
+            }
+          } else {
+            distractStart = null;
+            inDistractState = false;
+            lastDistractAlarm = 0;
+
+            // C. Deteksi Termenung (Kedipan Visual Tanpa Suara, Aktif Sampai Kepala/Tubuh Bergerak)
+            const nose = lm[1];
+            const roll = Math.atan2((lm[263].y - lm[33].y) * h, (lm[263].x - lm[33].x) * w) * (180 / Math.PI);
+            const eyeSpan = Math.hypot(lm[263].x - lm[33].x, lm[263].y - lm[33].y);
+
+            if (!stillAnchor) {
+              stillAnchor = { yaw: relYaw, pitch: relPitch, roll, nx: nose.x, ny: nose.y, eyeSpan };
+              stillStart = now;
+            } else {
+              const dYaw = Math.abs(relYaw - stillAnchor.yaw);
+              const dPitch = Math.abs(relPitch - stillAnchor.pitch);
+              let dRoll = Math.abs(roll - stillAnchor.roll) % 360;
+              if (dRoll > 180) dRoll = 360 - dRoll;
+              const dNose = Math.hypot(nose.x - stillAnchor.nx, nose.y - stillAnchor.ny);
+              const dScale = Math.abs(eyeSpan - stillAnchor.eyeSpan) / Math.max(0.001, stillAnchor.eyeSpan);
+
+              const movedToDismiss = dYaw > 5.0 || dPitch > 5.0 || dRoll > 5.0 || dNose > 0.04 || dScale > 0.06;
+              const movedWhileCounting = dYaw > 3.0 || dPitch > 3.0 || dRoll > 3.0 || dNose > 0.025 || dScale > 0.045;
+
+              if (inZoningState) {
+                if (movedToDismiss) {
+                  inZoningState = false;
+                  stillAnchor = { yaw: relYaw, pitch: relPitch, roll, nx: nose.x, ny: nose.y, eyeSpan };
+                  stillStart = now;
+                } else {
+                  status = "TERMENUNG";
+                }
+              } else {
+                if (movedWhileCounting) {
+                  stillAnchor = { yaw: relYaw, pitch: relPitch, roll, nx: nose.x, ny: nose.y, eyeSpan };
+                  stillStart = now;
+                } else {
+                  const stillSec = (now - stillStart) / 1000;
+                  if (stillSec >= zoningLimit) {
+                    status = "TERMENUNG";
+                    zoningEvents += 1;
+                    inZoningState = true;
+                    stillAnchor = { yaw: relYaw, pitch: relPitch, roll, nx: nose.x, ny: nose.y, eyeSpan };
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        isEyeClosed = false;
+        eyeClosedStart = null;
+        stillAnchor = null;
+        stillStart = null;
+        inZoningState = false;
+
+        if (distractStart === null) distractStart = now;
+        const awaySec = (now - distractStart) / 1000;
+        if (awaySec >= dynamicDistTolerance) {
+          status = "TERDISTRAKSI";
+          handleDistractionEvent(now, distTrigger, distWindowMs, dynamicDistCooldownMs);
+          warningText = "Wajah tidak terdeteksi! " + getDistractionBannerText(distractionTimestamps.length, distTrigger);
+        }
+      }
+
+      if (status === "FOKUS") focusTime += dt;
+      else if (status === "KETIDURAN") drowsyTime += dt;
+      else if (status === "TERMENUNG") zoningTime += dt;
+      else distractTime += dt;
+
+      const totalTime = focusTime + distractTime + zoningTime + drowsyTime;
+      const pctFocus = totalTime > 0 ? (focusTime / totalTime) * 100 : 100;
+      const pctDistract = totalTime > 0 ? (distractTime / totalTime) * 100 : 0;
+      const pctZoning = totalTime > 0 ? (zoningTime / totalTime) * 100 : 0;
+      const pctDrowsy = totalTime > 0 ? (drowsyTime / totalTime) * 100 : 0;
+
+      updateVisualUI({
+        status, warningText, earAvg, earThreshold, closedSecNow, drowsyLimit,
+        relYaw, relPitch, totalTime, pctFocus, pctDistract, pctZoning, pctDrowsy,
+        distCount: distractionTimestamps.length, distTrigger,
+        stillSec: stillStart ? Math.floor((now - stillStart) / 1000) : 0
+      });
+    }
+
+    function handleDistractionEvent(now, distTrigger, distWindowMs, cooldownMs) {
+      if (!inDistractState) {
+        inDistractState = true;
+        totalDistractEvents += 1;
+        distractionTimestamps.push(now);
+        distractionTimestamps = distractionTimestamps.filter(ts => (now - ts) <= distWindowMs);
+
+        const c = distractionTimestamps.length;
+        let shouldSound = false;
+        let level = 1;
+        if (c === distTrigger) {
+          shouldSound = true;
+          level = 1;
+        } else if (c > distTrigger && c < distTrigger + 3) {
+          if ((c - distTrigger) % 2 === 0) {
+            shouldSound = true;
+            level = 2;
+          }
+        } else if (c >= distTrigger + 3) {
+          shouldSound = true;
+          level = 3;
+        }
+
+        if (shouldSound) {
+          triggerDistractAlert(level);
+          lastDistractAlarm = now;
+        }
+      } else {
+        const c = distractionTimestamps.length;
+        if (c >= distTrigger && lastDistractAlarm > 0 && (now - lastDistractAlarm) >= cooldownMs) {
+          triggerDistractAlert(c >= distTrigger + 3 ? 3 : 2);
+          lastDistractAlarm = now;
+        }
+      }
+    }
+
+    function getDistractionBannerText(count, trigger) {
+      if (count < trigger) return `Terdistraksi (${count}/${trigger} dalam jendela - mode senyap)`;
+      if (count < trigger + 3) return `PERINGATAN FOKUS: Sudah ${count}x terdistraksi!`;
+      return `PERINGATAN SERING TERDISTRAKSI (${count}x): Segera fokus kembali!`;
+    }
+
+    function updateVisualUI(d) {
+      document.getElementById("hudEar").textContent = d.earAvg.toFixed(2);
+      document.getElementById("hudEarLim").textContent = d.earThreshold.toFixed(2);
+      document.getElementById("hudBlink").textContent = blinkCount;
+      document.getElementById("hudClosed").textContent = `${d.closedSecNow.toFixed(1)} / ${d.drowsyLimit.toFixed(1)} dtk`;
+      document.getElementById("hudYaw").textContent = `${d.relYaw.toFixed(1)}°`;
+      document.getElementById("hudPitch").textContent = `${d.relPitch.toFixed(1)}°`;
+      document.getElementById("hudWinDist").textContent = `${d.distCount} / ${d.distTrigger}`;
+      document.getElementById("hudStill").textContent = `${d.stillSec} dtk`;
+      document.getElementById("hudFocusPct").textContent = `${d.pctFocus.toFixed(1)}%`;
+      document.getElementById("hudDuration").textContent = `${Math.floor(d.totalTime)} dtk`;
+
+      document.getElementById("statFocus").textContent = `${d.pctFocus.toFixed(1)}%`;
+      document.getElementById("statDistract").textContent = `${d.pctDistract.toFixed(1)}%`;
+      document.getElementById("statZoning").textContent = `${d.pctZoning.toFixed(1)}%`;
+      document.getElementById("statDrowsy").textContent = `${d.pctDrowsy.toFixed(1)}%`;
+
+      if (d.distCount < d.distTrigger) {
+        escalationInfo.textContent = `Mode Distraksi: Senyap (${d.distCount}/${d.distTrigger} kejadian). Suara baru aktif di kejadian ke-${d.distTrigger}.`;
+      } else if (d.distCount < d.distTrigger + 3) {
+        escalationInfo.textContent = `Mode Eskalasi Menengah (${d.distCount}x): Suara lebih sering & toleransi meleng menyempit ke 2,5 detik.`;
+      } else {
+        escalationInfo.textContent = `Mode Eskalasi Tinggi (${d.distCount}x): Suara aktif setiap kali terdistraksi (toleransi 2,0 detik).`;
+      }
+
+      statusBadge.textContent = d.status;
+      zoningOverlay.style.display = d.status === "TERMENUNG" ? "flex" : "none";
+
+      if (d.status === "FOKUS") {
+        stage.style.borderColor = "var(--green)";
+        statusBadge.style.color = "var(--green)";
+        statusBadge.style.background = "rgba(34, 197, 94, 0.2)";
+        alertBanner.style.display = "none";
+      } else if (d.status === "KETIDURAN") {
+        stage.style.borderColor = "var(--red)";
+        statusBadge.style.color = "#fecaca";
+        statusBadge.style.background = "rgba(239, 68, 68, 0.45)";
+        alertBanner.style.display = "block";
+        alertBanner.style.background = "rgba(220, 38, 38, 0.92)";
+        alertBanner.textContent = d.warningText;
+      } else if (d.status === "TERDISTRAKSI") {
+        stage.style.borderColor = "var(--orange)";
+        statusBadge.style.color = "#fed7aa";
+        statusBadge.style.background = "rgba(249, 115, 22, 0.4)";
+        alertBanner.style.display = "block";
+        alertBanner.style.background = "rgba(234, 88, 12, 0.9)";
+        alertBanner.textContent = d.warningText;
+      } else if (d.status === "TERMENUNG") {
+        stage.style.borderColor = "var(--cyan)";
+        statusBadge.style.color = "#a5f3fc";
+        statusBadge.style.background = "rgba(6, 182, 212, 0.35)";
+        alertBanner.style.display = "none";
+      }
+    }
+
+    // ==========================================
+    // 5. KONTROL TOMBOL, FULLSCREEN & EKSPOR CSV
+    // ==========================================
+    btnStart.addEventListener("click", async () => {
+      ensureAudioContext();
+      try {
+       stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: "user",
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 20, max: 30 }
+          },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+      } catch (err) {
+        alert("Gagal mengakses kamera. Pastikan izin kamera aktif dan dibuka lewat localhost atau HTTPS.\nDetail: " + err.message);
+        return;
+      }
+
+      sessionStartDate = new Date();
+      focusTime = distractTime = zoningTime = drowsyTime = 0;
+      blinkCount = drowsyEvents = totalDistractEvents = zoningEvents = 0;
+      distractionTimestamps = [];
+      isEyeClosed = inDrowsyState = inDistractState = inZoningState = false;
+      eyeClosedStart = distractStart = stillAnchor = stillStart = null;
+      lastDrowsyAlarm = lastDistractAlarm = 0;
+
+      pomoPhase = "FOCUS";
+      pomoCycles = 0;
+      pomoRemainingSec = (Math.max(1, Number(document.getElementById("inputFocusMin").value) || 25)) * 60;
+
+      running = true;
+      prevFrameTime = performance.now();
+      btnStart.disabled = true;
+      btnCalibrate.disabled = false;
+      btnSkipPhase.disabled = false;
+      btnStop.disabled = false;
+      summaryCard.style.display = "none";
+      loop();
+    });
+
+    btnCalibrate.addEventListener("click", () => {
+      baseYaw = latestRawYaw;
+      basePitch = latestRawPitch;
+      if (latestEar > 0.16 && latestEar < 0.45) {
+        const autoEar = Math.min(0.22, Math.max(0.14, Number((latestEar * 0.65).toFixed(2))));
+        document.getElementById("inputEarThreshold").value = autoEar;
+      }
+      stillAnchor = null;
+      stillStart = null;
+      inZoningState = false;
+      btnCalibrate.textContent = "Terkalibrasi!";
+      setTimeout(() => { btnCalibrate.textContent = "Kalibrasi Posisi Sekarang"; }, 1400);
+    });
+
+    btnSkipPhase.addEventListener("click", () => {
+      pomoRemainingSec = 0.1;
+    });
+
+    btnStop.addEventListener("click", () => {
+      running = false;
+      if (animId) cancelAnimationFrame(animId);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      zoningOverlay.style.display = "none";
+      breakOverlay.style.display = "none";
+      alertBanner.style.display = "none";
+
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (isPseudoFs) exitPseudoFullscreen();
+
+      btnStart.disabled = false;
+      btnCalibrate.disabled = true;
+      btnSkipPhase.disabled = true;
+      btnStop.disabled = true;
+
+      const totalTime = focusTime + distractTime + zoningTime + drowsyTime;
+      if (totalTime > 0) {
+        const end = new Date();
+        const posisi = document.getElementById("positionSelect").value;
+        const record = {
+          waktu_mulai: sessionStartDate.toLocaleString("sv-SE"),
+          waktu_selesai: end.toLocaleString("sv-SE"),
+          posisi_uji: posisi,
+          durasi_detik: totalTime.toFixed(1),
+          persen_fokus: ((focusTime / totalTime) * 100).toFixed(2),
+          persen_terdistraksi: ((distractTime / totalTime) * 100).toFixed(2),
+          persen_termenung: ((zoningTime / totalTime) * 100).toFixed(2),
+          persen_ketiduran: ((drowsyTime / totalTime) * 100).toFixed(2),
+          total_kedipan: blinkCount,
+          kejadian_distraksi: totalDistractEvents,
+          kejadian_termenung: zoningEvents,
+          kejadian_ketiduran: drowsyEvents,
+          siklus_pomodoro: pomoCycles
+        };
+        sessionLogs.push(record);
+        btnDownloadCsv.disabled = false;
+
+        summaryContent.innerHTML = `
+          <div><b>Posisi Uji:</b> ${record.posisi_uji}</div>
+          <div><b>Durasi Total:</b> ${record.durasi_detik} detik | <b>Siklus Pomodoro:</b> ${record.siklus_pomodoro}</div>
+          <div><b>Fokus:</b> ${record.persen_fokus}% | <b>Terdistraksi:</b> ${record.persen_terdistraksi}% (${record.kejadian_distraksi}x)</div>
+          <div><b>Termenung:</b> ${record.persen_termenung}% (${record.kejadian_termenung}x) | <b>Ketiduran:</b> ${record.persen_ketiduran}% (${record.kejadian_ketiduran}x)</div>
+          <div><b>Total Kedipan:</b> ${record.total_kedipan}</div>
+        `;
+        summaryCard.style.display = "block";
+      }
+    });
+
+    btnMute.addEventListener("click", () => {
+      muted = !muted;
+      btnMute.textContent = muted ? "Suara: MUTE" : "Suara: ON";
+    });
+
+    function enterPseudoFullscreen() {
+      isPseudoFs = true;
+      stage.classList.add("pseudo-fullscreen");
+      document.body.classList.add("lock-scroll");
+      btnFullscreen.textContent = "Keluar Fullscreen (F)";
+    }
+
+    function exitPseudoFullscreen() {
+      isPseudoFs = false;
+      stage.classList.remove("pseudo-fullscreen");
+      document.body.classList.remove("lock-scroll");
+      btnFullscreen.textContent = "Fullscreen (F)";
+    }
+
+    async function toggleFullscreen() {
+      const nativeFs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (!nativeFs && !isPseudoFs) {
+        try {
+          if (stage.requestFullscreen) {
+            await stage.requestFullscreen();
+            btnFullscreen.textContent = "Keluar Fullscreen (F)";
+          } else if (stage.webkitRequestFullscreen) {
+            stage.webkitRequestFullscreen();
+            btnFullscreen.textContent = "Keluar Fullscreen (F)";
+          } else {
+            enterPseudoFullscreen();
+          }
+        } catch (e) {
+          enterPseudoFullscreen();
+        }
+      } else {
+        if (nativeFs) {
+          if (document.exitFullscreen) document.exitFullscreen();
+          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        }
+        if (isPseudoFs) exitPseudoFullscreen();
+        btnFullscreen.textContent = "Fullscreen (F)";
+      }
+    }
+
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement && !isPseudoFs) {
+        btnFullscreen.textContent = "Fullscreen (F)";
+      }
+    });
+
+    btnFullscreen.addEventListener("click", toggleFullscreen);
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.key === "f" || e.key === "F") toggleFullscreen();
+      if (e.key === "m" || e.key === "M") btnMute.click();
+      if (e.key === "Escape" && isPseudoFs) exitPseudoFullscreen();
+    });
+
+    btnDownloadCsv.addEventListener("click", () => {
+      if (sessionLogs.length === 0) return;
+      const headers = Object.keys(sessionLogs[0]);
+      const rows = [
+        headers.join(","),
+        ...sessionLogs.map(r => headers.map(h => `"${r[h]}"`).join(","))
+      ];
+      const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "log_sesi_fokus_pomodoro.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    initModel();
+  </script>
+</body>
+</html>
